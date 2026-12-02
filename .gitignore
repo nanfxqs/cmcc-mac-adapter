@@ -1,0 +1,17 @@
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/cmcc_username.py
+!/packaging/
+/packaging/*
+!/packaging/cczu-wired
+!/packaging/build-pkg.sh
+!/userspace-pppoe/
+/userspace-pppoe/*
+!/userspace-pppoe/Makefile
+!/userspace-pppoe/pppoe_bridge.c
+!/userspace-pppoe/pppoe_proto.c
+!/userspace-pppoe/pppoe_proto.h
+!/userspace-pppoe/test_proto.c
+!/userspace-pppoe/test_mtu_boundary.c

@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/var/root
+umask 077
+
+bridge=/Library/CCZUWired/pppoe_bridge
+if [[ ${1:-} == --help ]]; then
+    echo 'Usage: sudo /Library/CCZUWired/cczu-wired ETHERNET_INTERFACE'
+    exit 0
+fi
+if [[ $# != 1 || ! $1 =~ ^en[0-9]+$ || $EUID != 0 ]]; then
+    echo 'Usage: sudo /Library/CCZUWired/cczu-wired ETHERNET_INTERFACE' >&2
+    exit 2
+fi
+
+iface=$1
+if ! /sbin/ifconfig "$iface" | /usr/bin/grep -q 'status: active'; then
+    echo "Interface $iface has no active link." >&2
+    exit 1
+fi
+runtime=$(/usr/bin/mktemp -d /private/var/run/cczu-wired.XXXXXXXX)
+trap '/bin/rm -rf -- "$runtime"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+read -r -s -p 'Broadband account: ' account
+printf '\n'
+read -r -s -p 'Broadband password: ' password
+printf '\n'
+printf '%s\n%s\n' "$account" "$password" > "$runtime/creds"
+unset account password
+"$bridge" --emit-pppd-options "$runtime/options" --creds "$runtime/creds" >/dev/null
+/bin/rm -- "$runtime/creds"
+/usr/sbin/pppd file "$runtime/options" defaultroute usepeerdns pty "exec $bridge -i $iface --shunt --no-signal-parent"
