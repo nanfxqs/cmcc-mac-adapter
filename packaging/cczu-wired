@@ -1,35 +1,131 @@
 #!/bin/bash
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-export HOME=/var/root
+export LC_ALL=C
 umask 077
 
-bridge=/Library/CCZUWired/pppoe_bridge
+directory=/Library/CCZUWired
+bridge=$directory/pppoe_bridge
+label=io.github.nanfxqs.cczu-wired
+job=system/$label
+plist=/Library/LaunchDaemons/$label.plist
+config_dir='/Library/Application Support/CCZUWired'
+config=$config_dir/dial.conf
+
+usage() {
+    cat <<'HELP'
+Usage:
+  sudo /Library/CCZUWired/cczu-wired en0          Dial in the foreground
+  sudo /Library/CCZUWired/cczu-wired enable en0   Configure and start automatic dialing
+  sudo /Library/CCZUWired/cczu-wired status       Inspect the automatic dialing service
+  sudo /Library/CCZUWired/cczu-wired disable      Stop automatic dialing and remove credentials
+HELP
+}
+
+validate_interface() {
+    if [[ ! $1 =~ ^en[0-9]+$ ]] || ! ifconfig "$1" >/dev/null 2>&1; then
+        echo "Invalid Ethernet interface." >&2
+        exit 2
+    fi
+}
+
+read_credentials() {
+    read -r -s -p 'Broadband account: ' account
+    printf '\n'
+    read -r -s -p 'Broadband password: ' password
+    printf '\n'
+    if [[ ! $account =~ ^[[:print:]]+$ || ! $password =~ ^[[:print:]]+$ ||
+          ${#account} -gt 254 || ${#password} -gt 254 ]]; then
+        echo 'Enter nonempty printable ASCII credentials, at most 254 bytes each.' >&2
+        exit 2
+    fi
+}
+
+dial() {
+    validate_interface "$iface"
+    if ! ifconfig "$iface" | grep 'status: active' >/dev/null; then
+        echo "Interface $iface has no active link." >&2
+        return 1
+    fi
+
+    runtime=$(mktemp -d /private/var/run/cczu-wired.XXXXXXXX)
+    trap 'rm -f -- "$runtime/creds" "$runtime/options"; rmdir -- "$runtime"' EXIT
+    printf '%s\n%s\n' "$account" "$password" > "$runtime/creds"
+    unset account password
+    "$bridge" --emit-pppd-options "$runtime/options" --creds "$runtime/creds" >/dev/null
+    rm -- "$runtime/creds"
+
+    /usr/sbin/pppd file "$runtime/options" defaultroute usepeerdns \
+        pty "exec $bridge -i $iface --shunt --no-signal-parent" &
+    dial_pid=$!
+    trap 'kill -TERM "$dial_pid" 2>/dev/null || true; wait "$dial_pid" || true; exit 130' INT
+    trap 'kill -TERM "$dial_pid" 2>/dev/null || true; wait "$dial_pid" || true; exit 143' TERM
+    wait "$dial_pid"
+}
+
 if [[ ${1:-} == --help ]]; then
-    echo 'Usage: sudo /Library/CCZUWired/cczu-wired ETHERNET_INTERFACE'
+    usage
     exit 0
 fi
-if [[ $# != 1 || ! $1 =~ ^en[0-9]+$ || $EUID != 0 ]]; then
-    echo 'Usage: sudo /Library/CCZUWired/cczu-wired ETHERNET_INTERFACE' >&2
+if [[ $EUID != 0 ]]; then
+    usage >&2
     exit 2
 fi
 
-iface=$1
-if ! /sbin/ifconfig "$iface" | /usr/bin/grep -q 'status: active'; then
-    echo "Interface $iface has no active link." >&2
-    exit 1
-fi
-runtime=$(/usr/bin/mktemp -d /private/var/run/cczu-wired.XXXXXXXX)
-trap '/bin/rm -rf -- "$runtime"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-read -r -s -p 'Broadband account: ' account
-printf '\n'
-read -r -s -p 'Broadband password: ' password
-printf '\n'
-printf '%s\n%s\n' "$account" "$password" > "$runtime/creds"
-unset account password
-"$bridge" --emit-pppd-options "$runtime/options" --creds "$runtime/creds" >/dev/null
-/bin/rm -- "$runtime/creds"
-/usr/sbin/pppd file "$runtime/options" defaultroute usepeerdns pty "exec $bridge -i $iface --shunt --no-signal-parent"
+case ${1:-} in
+    enable)
+        [[ $# == 2 ]] || { usage >&2; exit 2; }
+        validate_interface "$2"
+        if launchctl print system/local.cmcc.daily >/dev/null 2>&1; then
+            echo 'The existing local.cmcc.daily service is loaded. Use only one automatic dialer.' >&2
+            exit 1
+        fi
+        read_credentials
+        install -d -o root -g wheel -m 700 "$config_dir"
+        pending=$(mktemp "$config_dir/.dial.XXXXXXXX")
+        trap 'if [[ -e $pending ]]; then rm -- "$pending"; fi' EXIT
+        printf '%s\n%s\n%s\n' "$2" "$account" "$password" > "$pending"
+        unset account password
+        install -o root -g wheel -m 644 "$directory/$label.plist" "$plist"
+        mv -f -- "$pending" "$config"
+        launchctl enable "$job"
+        if launchctl print "$job" >/dev/null 2>&1; then
+            launchctl kickstart -k "$job"
+        else
+            launchctl bootstrap system "$plist"
+        fi
+        ;;
+    daemon)
+        [[ $# == 1 && -f $config ]] || exit 2
+        { read -r iface; read -r account; read -r password; } < "$config"
+        dial
+        ;;
+    status)
+        [[ $# == 1 ]] || exit 2
+        launchctl print "$job"
+        ;;
+    disable)
+        [[ $# == 1 ]] || exit 2
+        if launchctl print "$job" >/dev/null 2>&1; then
+            launchctl bootout "$job"
+        fi
+        for path in "$plist" "$config"; do
+            if [[ -f $path ]]; then rm -- "$path"; fi
+        done
+        ;;
+    en[0-9]*)
+        [[ $# == 1 ]] || { usage >&2; exit 2; }
+        validate_interface "$1"
+        if launchctl print "$job" >/dev/null 2>&1; then
+            echo 'Disable automatic dialing before starting a foreground session.' >&2
+            exit 1
+        fi
+        iface=$1
+        read_credentials
+        dial
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

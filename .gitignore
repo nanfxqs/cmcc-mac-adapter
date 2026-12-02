@@ -6,6 +6,7 @@
 !/packaging/
 /packaging/*
 !/packaging/cczu-wired
+!/packaging/io.github.nanfxqs.cczu-wired.plist
 !/packaging/build-pkg.sh
 !/userspace-pppoe/
 /userspace-pppoe/*

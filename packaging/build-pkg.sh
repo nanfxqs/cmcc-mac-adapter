@@ -17,6 +17,7 @@ clang -arch arm64 -mmacosx-version-min=26.0 -std=c11 -Wall -Wextra -Werror -O2 \
     userspace-pppoe/pppoe_proto.c userspace-pppoe/pppoe_bridge.c \
     -o "$work/root/Library/CCZUWired/pppoe_bridge"
 install -m 755 packaging/cczu-wired "$work/root/Library/CCZUWired/cczu-wired"
+install -m 644 packaging/io.github.nanfxqs.cczu-wired.plist "$work/root/Library/CCZUWired/"
 
 pkgbuild --root "$work/root" --install-location / --ownership recommended \
     --identifier io.github.nanfxqs.cczu-wired --version "$version" "$work/CCZUWired.pkg"
